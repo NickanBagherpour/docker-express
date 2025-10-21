@@ -1,0 +1,16 @@
+# Dependencies
+node_modules
+npm-debug.log
+
+# Git & metadata
+.git
+.gitignore
+.dockerignore
+
+# Build artifacts
+dist
+out
+.DS_Store
+
+# Docker build files themselves
+Dockerfile
