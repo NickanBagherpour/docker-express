@@ -633,3 +633,266 @@ Host: `8080` → Container: `3000`
 Mismatch between `PORT` env and exposed mapping will break accessibility.
 
 ---
+
+## **Step 9 — `ARG` vs `ENV` in Docker**
+
+
+### **Why This Matters**
+Docker supports two main ways to pass variables into builds and containers:
+
+| **ARG** | **ENV** |
+|---------|---------|
+| Accessible **only during build** stages | Accessible during **runtime** inside the container |
+| Not persisted in the final image’s environment | Persisted in the image, available to running processes |
+| Set with `--build-arg` during `docker build` | Overridable with `-e` on `docker run` or via Compose |
+| Often used for version pinning or build‑secrets | Used for configuration, ports, modes, etc. |
+
+
+### **1 — Example `Dockerfile` with ARG and ENV**
+
+**Dockerfile**  
+```dockerfile
+# Accept Node.js version at build-time only
+ARG VERSION_NODE=20
+FROM node:${VERSION_NODE}-alpine
+
+WORKDIR /app
+
+COPY package*.json ./
+RUN npm install
+COPY . .
+
+# Runtime configuration
+ENV PORT=3000
+
+# Expose using ENV variable
+EXPOSE $PORT
+
+CMD ["npm", "start"]
+```
+
+### **2 — Test `ARG` Usage (Build‑time variable)**
+```bash
+docker build --build-arg VERSION_NODE=22 -t express-app-image .
+```
+- The `FROM node:${VERSION_NODE}-alpine` line will use Node.js version **22**.
+- Inside container:  
+  ```bash
+  docker run --rm express-app-image node -v
+  ```
+  Output:
+  ```
+  v22.x.x
+  ```
+- The `VERSION_NODE` ARG is **not available** at runtime:
+  ```bash
+  docker run --rm express-app-image printenv | grep VERSION_NODE
+  ```
+  Output: *(empty)*
+
+
+### **3 — Test `ENV` Usage (Runtime variable)**
+```bash
+docker run -d -p 3000:3000 --name express-app express-app-image
+docker exec -it express-app printenv | grep PORT
+```
+Output:
+```
+PORT=3000
+```
+✅ `PORT` is persisted and available in runtime.
+
+
+### **4 — Override `ENV` at Runtime**
+```bash
+docker run -d -p 5000:5000 -e PORT=5000 --name express-app express-app-image
+docker exec -it express-app printenv | grep PORT
+```
+Output:
+```
+PORT=5000
+```
+✅ Runtime config changed without rebuilding image.
+
+
+💾 **Commit changes:**
+```bash
+git add Dockerfile
+git commit -m "build: demonstrate ARG vs ENV usage with Dockerfile example"
+```
+
+---
+
+## **Step 10 — Volume Management & Cleanup**
+
+### **Why This Matters**
+We often map `/app/node_modules` to a named volume in dev to protect dependencies during bind‑mounts.  
+Over time, old or unused volumes can consume large amounts of space — especially after multiple project iterations.
+
+### **1 — List Existing Volumes**
+```bash
+docker volume ls
+```
+
+**Example output:**
+```
+DRIVER    VOLUME NAME
+local     express-app_node_modules
+local     mydb_data
+local     some_other_volume
+```
+
+---
+
+### **2 — Remove a Specific Volume**
+```bash
+docker volume rm express-app_node_modules
+```
+⚠️ You must **stop/remove** any container using the volume first, or Docker will throw an error.
+
+
+### **3 — Prune All Unused Volumes**
+```bash
+docker volume prune
+```
+- Deletes **all volumes** not currently attached to a running container.
+- Ideal after wiping outdated dev setups.
+- ⚠️ This is irreversible — make sure you don’t need the data.
+
+
+### **4 — Remove Container + Its Anonymous Volume(s)**
+```bash
+docker rm -fv express-app
+```
+- `-f` → force remove the container (stop if running).  
+- `-v` → also delete any **anonymous volumes** attached when it was created.
+
+---
+
+### **Step 11 — Introduce docker-compose**
+
+Instead of long `docker run` commands, define config in YAML and run everything with one command.
+
+**docker-compose.yml**
+```yaml
+version: "3"
+
+services:
+  express-app:
+    build: .
+    image: express-app-image:latest
+    container_name: "express-app"
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./:/app:ro
+      - /app/node_modules
+    environment:
+      - PORT=4000
+```
+
+**Commands:**
+```bash
+docker compose up -d
+docker compose down -v
+docker compose up -d --build
+```
+
+- `down -v` removes containers + networks + volumes
+- `--build` forces image rebuild
+
+💾 Commit:
+```bash
+git add docker-compose.yml
+git commit -m "build: add base docker-compose.yml for express-app"
+```
+
+---
+
+## **Step 12 — Multi‑file Compose Setup (dev/prod)**
+
+### **Why This Matters**
+We want a single base `docker-compose.yml` for shared configuration (ports, environment), then separate override files for **development** and **production**.  
+Multi‑file setups let us mix base + overrides without duplicating content.
+
+
+### **1 — Base Compose File**
+
+**docker-compose.yml**  
+```yaml
+version: "3"
+services:
+  express-app:
+    build: .
+    ports:
+      - "4000:4000"
+    environment:
+      - PORT=4000
+```
+
+### **2 — Dev Override File**
+
+**docker-compose.dev.yml**  
+```yaml
+version: "3"
+services:
+  express-app:
+    container_name: "express-app-dev"
+    volumes:
+      - ./:/app:ro
+      - /app/node_modules
+```
+
+### **3 — Prod Override File**
+
+**docker-compose.prod.yml**  
+```yaml
+version: "3"
+services:
+  express-app:
+    container_name: "express-app-prod"
+    command: npm run start
+```
+
+💾 **Commit changes**  
+```bash
+git add docker-compose.dev.yml docker-compose.prod.yml docker-compose.yml
+git commit -m "build: add multi-file compose for dev/prod environments"
+```
+
+---
+
+## **Step 13 — Running with Multiple Compose Files**
+
+### **1 — Development Setup**
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+```
+- Spins up `express-app-dev`
+- Mounts host code (`:ro` for safety) with a separate `/app/node_modules` volume  
+- Runs `npm run dev`
+
+### **2 — Production Setup**
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+```
+- Spins up `express-app-prod`
+- Runs `node ./index.js` (no hot reload, minimal dependencies for prod)
+
+
+### **3 — How Compose Merges**
+- Compose merges YAML top to bottom.
+- Later files **override** earlier ones for identical service names.
+- This is why the base `docker-compose.yml` holds common config while overrides replace or append.
+
+
+### **4 — Auto‑loaded Overrides**
+If you name your dev override `docker-compose.override.yml`, Compose will load it automatically when simply running:
+```bash
+docker-compose up -d
+```
+This is handy for local development defaults.
+
+These two steps now give a robust base for switching between dev and prod simply by choosing which Compose files to combine — fast, consistent, and environment-specific.
+
+---
