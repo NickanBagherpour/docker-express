@@ -3,11 +3,7 @@ version: '3'
 services:
   express-app:
     build: .
-    image: express-app-image:latest
-    container_name: express-app
     ports:
       - "4000:4000"
-    volumes:
-      - ./:/app:ro
     environment:
       - PORT=4000

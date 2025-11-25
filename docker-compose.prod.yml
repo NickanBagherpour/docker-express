@@ -1,0 +1,7 @@
+version: '3'
+
+services:
+  express-app:
+    image: express-app-image-prod:latest
+    container_name: express-app-prod
+    command: npm run start
