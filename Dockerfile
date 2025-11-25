@@ -1,4 +1,6 @@
-FROM node:20-alpine
+ARG VERSION_NODE=20
+
+FROM node:${VERSION_NODE}-alpine
 
 WORKDIR /app
 
